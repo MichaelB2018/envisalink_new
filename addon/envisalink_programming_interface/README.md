@@ -47,7 +47,7 @@ from your browser, no physical keypad or laptop serial cable required.
     - [LCD Display (Always Visible)](#lcd-display-always-visible)
   - [Installation](#installation)
     - [Prerequisites](#prerequisites)
-    - [HACS (Recommended)](#hacs-recommended)
+    - [Add-on Store (Recommended)](#add-on-store-recommended)
     - [Manual Installation](#manual-installation)
     - [Updating](#updating)
   - [Screenshots](#screenshots)
@@ -314,21 +314,26 @@ You can switch between modes at any time via the **Connection Settings**
   open **Details → General Status**, and request the firmware update.
 - For HA Mode: the **envisalink_new** custom integration installed and working
 
-### HACS (Recommended)
+### Add-on Store (Recommended)
 
-1. Open **HACS** in your Home Assistant sidebar
-2. Go to the **three-dot menu** (⋮) → **Custom repositories**
-3. Add the repository URL:
+1. In Home Assistant, go to **Settings → Add-ons → Add-on Store**
+2. Open the **three-dot menu** (⋮) → **Repositories**
+3. Add the repository URL and click **Add**:
    ```
    https://github.com/MichaelB2018/envisalink_new
    ```
-   Category: **Integration** (the addon is bundled with the integration repo)
-4. After adding, navigate to **Settings → Add-ons → Add-on Store**
-5. Search for **"Envisalink Programming Interface"**
-6. Click **Install**
-7. After installation, enable **"Show in sidebar"** on the add-on's Info page
-8. Click **Start**
-9. The "Vista Programmer" entry will appear in your HA sidebar
+4. Close the dialog. A new **Envisalink Programming Interface** section
+   appears in the store (use ⋮ → **Check for updates** if it doesn't show)
+5. Open **Envisalink Programming Interface** and click **Install**
+6. After installation, enable **"Show in sidebar"** on the add-on's Info page
+7. Click **Start**
+8. The "Vista Programmer" entry will appear in your HA sidebar
+
+> **Note:** HACS installs integrations, not add-ons. The add-on must be
+> installed from the Add-on Store as shown above. The `envisalink_new`
+> integration itself should be installed from the official
+> [ufodone/envisalink_new](https://github.com/ufodone/envisalink_new) HACS
+> repository.
 
 ### Manual Installation
 
@@ -364,15 +369,16 @@ You can switch between modes at any time via the **Connection Settings**
 
 ### Updating
 
-To update the addon after pulling new code:
-
-1. **HACS:** HACS will notify you of updates; click Update
+1. **Add-on Store:** Home Assistant checks the repository periodically and
+   shows **Update** on the add-on's page when a new version is published. To
+   check immediately, use **Add-on Store → ⋮ → Check for updates**.
 2. **Manual:** Replace the addon folder with the new version, then go to the
    add-on's page in HA and click **Rebuild**
 
-> **Important:** After updating, you must **Rebuild** and **Restart** the addon
-> for changes to take effect. The addon runs inside a Docker container — simply
-> editing files on disk does not update the running container.
+> **Important (manual installs):** After replacing files, you must **Rebuild**
+> and **Restart** the addon for changes to take effect. The addon runs inside a
+> Docker container — simply editing files on disk does not update the running
+> container.
 
 ---
 
