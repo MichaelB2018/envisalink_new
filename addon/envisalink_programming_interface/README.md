@@ -307,6 +307,11 @@ You can switch between modes at any time via the **Connection Settings**
 - **Home Assistant Supervisor** — the addon requires the Supervisor and runs as
   a Docker container. It does **not** work on HA Core-only installations.
 - **EyezOn Envisalink 3 or 4** connected to your Vista 20P panel
+- **EVL firmware 1.5.222 or later** (stable release). Earlier firmware can stall
+  or drop the TPI session mid-scan
+  ([ufodone/envisalink_new#237](https://github.com/ufodone/envisalink_new/issues/237)).
+  To update, log in to the [EyezOn portal](https://portal.eyezon.com/app/index.php),
+  open **Details → General Status**, and request the firmware update.
 - For HA Mode: the **envisalink_new** custom integration installed and working
 
 ### HACS (Recommended)

@@ -77,6 +77,7 @@ Enter your installer code (and optionally a user code) once. You can choose to r
 
 - **Panel:** Honeywell/ADEMCO **Vista 20P** (primary target). The Vista 15P should also work. DSC panels are not supported.
 - **Interface:** EyezOn **Envisalink 3 or 4**
+- **EVL firmware:** **1.5.222 or later** (stable release). Earlier firmware (around 1.5.217–1.5.221) can stall or drop the TPI session, which interrupts programming sessions ([ufodone/envisalink_new#237](https://github.com/ufodone/envisalink_new/issues/237)). To update, log in to the [EyezOn portal](https://portal.eyezon.com/app/index.php), open **Details → General Status**, and request the firmware update.
 - **Home Assistant:** an installation with the Supervisor (HA OS or Supervised), because add-ons require it
 - **Integration:** [`envisalink_new`](https://github.com/ufodone/envisalink_new) installed and configured (recommended mode). A direct-to-EVL fallback mode is also available.
 
