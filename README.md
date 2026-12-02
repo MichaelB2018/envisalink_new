@@ -1,6 +1,110 @@
-# EyezOn Integration for Home Assistant
+# Vista Programmer: Envisalink Programming Interface for Home Assistant
 
-> **Note about this fork:** The integration code in this repository is identical to the upstream [ufodone/envisalink_new](https://github.com/ufodone/envisalink_new) release (v1.2.3-beta1). The only addition in this fork is the [Envisalink Programming Interface add-on](addon/envisalink_programming_interface/README.md) in the `addon/` folder. The earlier connection-stability fixes were dropped after EyezOn's EVL firmware 1.5.222 resolved the root cause (see [ufodone/envisalink_new#237](https://github.com/ufodone/envisalink_new/issues/237)).
+**Program your Honeywell/ADEMCO Vista 20P alarm panel from your browser, right inside Home Assistant.** No installer laptop, no serial cable, and no typing long `*58` field sequences on a two-line keypad.
+
+The add-on reads every programmable setting from the panel (zones, delays, reporting, users, keypads, custom words) and shows it as a clear, editable web UI. Change a setting, click **Save**, and the add-on types the exact keypad sequence for you. It reads the panel's display back to confirm each step.
+
+![Zone configuration](addon/envisalink_programming_interface/images/3%20-%20Zones%20Settings.png)
+
+> **About this fork:** The `envisalink_new` integration code here is identical to the official [ufodone/envisalink_new](https://github.com/ufodone/envisalink_new) release (v1.2.3-beta1). **The only addition in this repository is the add-on** in [`addon/envisalink_programming_interface`](addon/envisalink_programming_interface/README.md). The earlier connection-stability fixes were dropped after EyezOn's EVL firmware 1.5.222 fixed the root cause ([ufodone/envisalink_new#237](https://github.com/ufodone/envisalink_new/issues/237)).
+
+## Why use it?
+
+| Without the add-on | With Vista Programmer |
+|---|---|
+| Look up field numbers in a 100+ page installer manual | Every setting is labelled in plain English, with a short explanation |
+| Build zone names word by word from a vocabulary index | Pick words from dropdowns; the add-on looks up the vocabulary numbers |
+| No way to see the whole configuration at once | Full panel snapshot: zones 1–48, delays, reporting, users, and keypads |
+| Paying an installer to change an entry delay or rename a zone | Make the change yourself in seconds |
+| Event log read entry by entry on the keypad | Event log decoded into readable Contact ID descriptions |
+| Panel clock drifts after power outages | One-click clock sync from your browser |
+
+## Highlights
+
+- **Runs inside Home Assistant.** It opens from the HA sidebar through Ingress, so there's no extra port to open and no separate login.
+- **Works alongside your alarm integration.** It uses the existing `envisalink_new` connection, so arming, disarming, and zone monitoring keep working outside programming sessions.
+- **Live keypad mirror.** An LCD display with READY, ARMED, BYPASS, TROUBLE, ALARM, FIRE, and PROG LEDs stays visible on every screen.
+- **Full configuration sync.** One click reads the whole panel in about 3–6 minutes. After that you can browse everything instantly.
+- **Safe by design.** The add-on always exits programming mode when it finishes and has a built-in **Recovery** button. Each save shows step-by-step panel feedback.
+
+## Screenshots
+
+### Welcome and sync
+
+On first launch, the add-on explains what happens during the sync and reads the full panel configuration.
+
+![Welcome screen](addon/envisalink_programming_interface/images/2%20-%20Welcome%20Screen.png)
+
+### Zones
+
+Edit zone type, zone name (three-word descriptors), hardwire type, response time, report code, and partition. You can also bypass or un-bypass a zone directly from the table. Zones are grouped as Hardwired (1–8), Expansion (9–16), and Wireless (17–48).
+
+![Zones](addon/envisalink_programming_interface/images/3%20-%20Zones%20Settings.png)
+
+### System settings
+
+Fire and bell timeouts, exit and entry delays for both partitions, and panel clock read and sync. Each setting is explained in plain English, with its field number.
+
+![System settings](addon/envisalink_programming_interface/images/4%20-%20System%20Settings.png)
+
+### Virtual keypad
+
+A full keypad with function keys, passed straight through to the panel, plus **Exit Prog** and **Recovery** buttons.
+
+![Virtual keypad](addon/envisalink_programming_interface/images/5%20-%20Virtual%20Keypad.png)
+
+### Installer code prompt
+
+Enter your installer code (and optionally a user code) once. You can choose to remember them on this device, and codes are masked in the Sniffer output.
+
+![Start screen](addon/envisalink_programming_interface/images/1%20-%20Start%20Screen.png)
+
+## All features
+
+| Tab | What you can do |
+|---|---|
+| **Zones** | Type, name, hardwire type, response time, report code, partition, live bypass, and bypass scan |
+| **System** | Account number, fire/bell timeout, exit and entry delays (partitions 1 and 2), panel clock read and sync |
+| **Custom Words** | Edit the 10 custom vocabulary words and the 2 partition names |
+| **Reporting** | Phone and pager numbers, account numbers, report format, pager configuration |
+| **Users** | Add, change, or delete user codes 03–49 with authority level and partition; change the installer and master codes |
+| **Keypads** | Enable keypads 2–8 and set their partition and sound options |
+| **Event Log** | Fetch 5–100 entries, decoded from Contact ID codes, with raw data alongside |
+| **Virtual Pad** | Full keypad passthrough plus a programming-mode recovery button |
+| **Sniffer** | Live record of every display change, for troubleshooting and exploring panel behaviour |
+
+## Requirements
+
+- **Panel:** Honeywell/ADEMCO **Vista 20P** (primary target). The Vista 15P should also work. DSC panels are not supported.
+- **Interface:** EyezOn **Envisalink 3 or 4**
+- **Home Assistant:** an installation with the Supervisor (HA OS or Supervised), because add-ons require it
+- **Integration:** [`envisalink_new`](https://github.com/ufodone/envisalink_new) installed and configured (recommended mode). A direct-to-EVL fallback mode is also available.
+
+## Installation
+
+1. In Home Assistant, go to **Settings → Add-ons → Add-on Store**.
+2. Open the **⋮** menu → **Repositories**, and add:
+
+   ```text
+   https://github.com/MichaelB2018/envisalink_new
+   ```
+
+3. Find **Envisalink Programming Interface** in the store and click **Install**.
+4. Turn on **Show in sidebar**, then click **Start**.
+5. Open **Vista Programmer** from the sidebar, enter your installer code, and click **Sync Panel Config**.
+
+Entity IDs for the keypad sensor and alarm panel are detected automatically. For manual installation, connection modes, the user guide, and troubleshooting, see the full [add-on documentation](addon/envisalink_programming_interface/README.md).
+
+## Before you start
+
+> [!WARNING]
+> Syncing and saving put the panel into **installer programming mode**. While it's in programming mode, **zones are not monitored**. If power, the network, or Home Assistant fails mid-session, the panel can stay in programming mode until someone presses `*99` on a physical keypad. Always keep a physical keypad within reach, and only use this add-on if you're comfortable with Vista installer programming. Use at your own risk.
+
+---
+
+# EyezOn Integration for Home Assistant (upstream, unchanged)
+
+The section below is the official `envisalink_new` documentation from [ufodone/envisalink_new](https://github.com/ufodone/envisalink_new). For integration issues, use the upstream repository.
 
 A modernized version of the Home Assistant `envisalink` integration.
 
