@@ -3,7 +3,7 @@ import logging
 import re
 import time
 
-from .const import STATE_CHANGE_PARTITION, STATE_CHANGE_ZONE, STATE_CHANGE_ZONE_BYPASS
+from .const import PROTOCOL_DEBUG, STATE_CHANGE_PARTITION, STATE_CHANGE_ZONE, STATE_CHANGE_ZONE_BYPASS
 from .envisalink_base_client import EnvisalinkClient
 from .honeywell_envisalinkdefs import (
     Beep_Flags,
@@ -20,6 +20,11 @@ from .honeywell_envisalinkdefs import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# A TPI frame header: the sentinel, a two-hex-digit code, then a comma. Used to resync
+# after the EVL drops the tail (and '$' terminator) of a frame. A bare '%' or '^' in
+# keypad alpha text does not match, so it is never split.
+_FRAME_HEADER = re.compile(r'[%^][0-9A-Fa-f]{2},')
+
 
 class HoneywellClient(EnvisalinkClient):
     """Represents a honeywell alarm client."""
@@ -27,6 +32,8 @@ class HoneywellClient(EnvisalinkClient):
     def __init__(self, panel):
         super().__init__(panel)
         self._zoneTimers = {}
+        self._programmingPartitions = set()
+        self._bypassedZonePartitions = {}
         self._evl_ResponseTypes = evl_ResponseTypes
         self._evl_TPI_Response_Codes = evl_TPI_Response_Codes
 
@@ -122,35 +129,84 @@ class HoneywellClient(EnvisalinkClient):
         """Public method to toggle a zone's bypass state."""
         await self.keypresses_to_partition(1, '%s9' % (code))
 
+    def _parse_frames(self, raw_input: str) -> (list, str):
+        frames = []
+        login_frame = not self._loggedin
+        if not self._loggedin:
+            # Not logged in yet so treat the first part of the payload as a login handshake message.
+            frame_end = raw_input.find('\r\n')
+            if frame_end == -1:
+                # Haven't got a full login response yet
+                return ([], raw_input)
+            # Extract the login response and then let normal frame parsing process the rest
+            frames.append(raw_input[:frame_end])
+            raw_input = raw_input[frame_end+2:]
+
+        frames.extend(raw_input.split('$'))
+        unprocessed_data = frames.pop()
+
+        for frame_idx in range(len(frames)):
+            frame = frames[frame_idx]
+
+            # Drop any characters preceding the frame start sentinel (% or ^).
+            for idx in range(len(frame)):
+                if frame[idx] in '%^':
+                    frames[frame_idx] = frame[idx:]
+                    break
+
+        # The EVL occasionally drops the tail of a frame, '$' included, at the end of a
+        # burst, so the next frame arrives glued onto the truncated one. Split each segment
+        # again at every frame header that is not at its start and keep only the last
+        # piece; the earlier pieces are truncated and their fields cannot be trusted. The
+        # login handshake line is left alone.
+        resynced = []
+        for frame_idx, frame in enumerate(frames):
+            if login_frame and frame_idx == 0:
+                resynced.append(frame)
+                continue
+            starts = [m.start() for m in _FRAME_HEADER.finditer(frame) if m.start() > 0]
+            for begin, end in zip([0] + starts, starts):
+                _LOGGER.warning(
+                    "Discarding truncated frame from the envisalink: %r", frame[begin:end]
+                )
+            resynced.append(frame[starts[-1]:] if starts else frame)
+        frames = resynced
+
+        _LOGGER.log(PROTOCOL_DEBUG, "FR < %r / %r", frames, unprocessed_data)
+        return (frames, unprocessed_data)
+
     def parseHandler(self, rawInput):
         """When the envisalink contacts us- parse out which command and data."""
-        cmd = {}
-        _LOGGER.debug(str.format("Data received:{0}", rawInput))
 
-        parse = re.match(r"([%\^].+)\$", rawInput)
-        if parse and parse.group(1):
-            # keep first sentinel char to tell difference between tpi and
-            # Envisalink command responses.  Drop the trailing $ sentinel.
-            inputList = parse.group(1).split(",")
-            code = inputList[0]
-            cmd["code"] = code
-            cmd["data"] = ",".join(inputList[1:])
-            _LOGGER.debug(str.format("Code:{0} Data:{1}", code, cmd["data"]))
-        elif not self._loggedin:
-            # assume it is login info
-            code = rawInput
-            cmd["code"] = code
-            cmd["data"] = ""
-        else:
-            _LOGGER.error("Unrecognized data received from the envisalink. Ignoring.")
-            return None
-        try:
-            cmd["handler"] = "handle_%s" % self._evl_ResponseTypes[code]["handler"]
-            cmd["state_change"] = self._evl_ResponseTypes[code].get("state_change", False)
-        except KeyError:
-            _LOGGER.warning(str.format("No handler defined in config for {0}, skipping...", code))
+        frames, unprocessed_data = self._parse_frames(rawInput)
 
-        return cmd
+        commands = []
+        for frame_idx in range(len(frames)):
+            cmd = {}
+
+            frame = frames[frame_idx]
+            if not self._loggedin and frame_idx == 0:
+                # assume it is login info
+                code = frame
+                cmd["code"] = code
+                cmd["data"] = ""
+            elif len(frame) >= 4 and frame[3] == ',': # Leading frame characters must be %xx, or ^xx,
+                code = frame[:3]
+                cmd["code"] = code
+                cmd["data"] = frame[4:]
+                _LOGGER.debug(str.format("Code:{0} Data:{1}", code, cmd["data"]))
+            else:
+                _LOGGER.warning("Ignoring invalid frame received from the envisalink: '%s'", frame)
+                continue
+
+            try:
+                cmd["handler"] = "handle_%s" % self._evl_ResponseTypes[code]["handler"]
+                cmd["state_change"] = self._evl_ResponseTypes[code].get("state_change", False)
+                commands.append(cmd)
+            except KeyError:
+                _LOGGER.debug(str.format("No handler defined in config for {0}, skipping...", code))
+
+        return (commands, unprocessed_data)
 
     def handle_login(self, code, data):
         """When the envisalink asks us for our password- send it."""
@@ -188,17 +244,11 @@ class HoneywellClient(EnvisalinkClient):
         if len(dataList) > 5:
             dataList[4] = ",".join(dataList[4:])
             del dataList[5:]
-
-        if len(dataList) < 4:
-            _LOGGER.warning("Keypad data from Envisalink has too few fields (%d), ignoring: %s", len(dataList), data)
+        # make sure data is in format we expect, current TPI seems to send bad data every so often
+        # TODO: Make this a regex...
+        if "%" in data:
+            _LOGGER.error("Data format invalid from Envisalink, ignoring...")
             return
-
-        if len(dataList) == 4:
-            # Newer EVL-4 firmware omits the alpha display text field during zone trips.
-            # Treat it as an empty string and continue processing so zone/partition state
-            # updates are not silently dropped.
-            _LOGGER.debug("Keypad data from Envisalink has 4 fields (no alpha); treating alpha as empty: %s", data)
-            dataList.append("")
 
         partitionNumber = int(dataList[0])
         if not (partitionNumber in self._zoneTimers.keys()):
@@ -211,32 +261,45 @@ class HoneywellClient(EnvisalinkClient):
         except ValueError:
             user_zone_field = None
         beep_field = Beep_Flags()
-        try:
-            # Mask to 8 bits — newer firmware may send a longer hex string in this field
-            beep_field.asByte = int(dataList[3], 16) & 0xFF
-        except (ValueError, OverflowError):
-            _LOGGER.debug("Unable to parse beep field '%s' for partition %s; defaulting to 0", dataList[3], dataList[0])
-            beep_field.asByte = 0
+        beep_field.asByte = int(dataList[3], 16)
         beep = evl_Virtual_Keypad_How_To_Beep.get(beep_field.beeps, "unknown")
         armed_night = bool(beep_field.armed_night)
         alpha = dataList[4]
 
-        # Safety net: Vista panels have a 32-char keypad display (16×2).
-        # Alpha text exceeding this length indicates fused TPI messages
-        # that were not caught by the buffer parser (Bug 15).
-        if len(alpha) > 32:
-            _LOGGER.debug(
-                "Keypad alpha text is %d chars (expected ≤32), truncating: %r",
-                len(alpha), alpha,
+        # On the captured Honeywell/EVL firmware, bit 6 is asserted throughout
+        # installer programming (0040/0840/0C40), including numeric-only prompts.
+        # The numeric field is programming data here, not a faulted zone. Do not
+        # infer alarm, battery, bypass or zone status from these display frames.
+        if flags.not_used1:
+            self._programmingPartitions.add(partitionNumber)
+            self._alarmPanel.alarm_state["partition"][partitionNumber]["status"].update(
+                {"alpha": alpha, "beep": beep, "programming": True}
             )
-            alpha = alpha[:32]
+            return {STATE_CHANGE_PARTITION: partition_updates}
+
+        if partitionNumber in self._programmingPartitions:
+            self._programmingPartitions.remove(partitionNumber)
+            # Resume the normal fault-message cycle with a fresh timer budget.
+            # Preserve known openings until genuine normal reports reconcile them.
+            for timer in self._zoneTimers[partitionNumber]:
+                self._zoneTimers[partitionNumber][timer] = 1
+        self._alarmPanel.alarm_state["partition"][partitionNumber]["status"][
+            "programming"
+        ] = False
 
         partition_status = HoneywellClient.get_partition_state(flags, alpha)
         zone_code = HoneywellClient.get_zone_report_type(flags, alpha)
         prior_ready = self._alarmPanel.alarm_state["partition"][partitionNumber]["status"]["ready"]
-        prior_bypass = self._alarmPanel.alarm_state["partition"][partitionNumber]["status"][
-            "armed_bypass"
-        ]
+
+        # Honeywell keeps the armed_away/armed_stay LED flag asserted during the
+        # exit-delay countdown ("You may exit now"), which made HA jump straight to
+        # ARMED_AWAY/ARMED_HOME and skip the ARMING state entirely. get_partition_state()
+        # already detects the countdown as "arming"; surface that as the exit_delay
+        # flag and withhold armed_away/armed_stay until the countdown finishes -- the
+        # same status-dict contract the DSC handler uses (armed_* False + exit_delay
+        # True while arming). Disarm during the countdown is unaffected (separate
+        # command path) and correctly reports arming -> disarmed.
+        is_arming = partition_status == "arming"
 
         # TODO "armed_bypass" is included in the state below but just passes the bypass flag.
         # How is that used?
@@ -244,7 +307,7 @@ class HoneywellClient(EnvisalinkClient):
             {
                 "alarm": bool(flags.alarm),
                 "alarm_in_memory": bool(flags.alarm_in_memory),
-                "armed_away": bool(flags.armed_away),
+                "armed_away": bool(flags.armed_away) and not is_arming,
                 "ac_present": bool(flags.ac_present),
                 "armed_bypass": bool(flags.bypass),
                 "chime": bool(flags.chime),
@@ -253,7 +316,8 @@ class HoneywellClient(EnvisalinkClient):
                 "trouble": bool(flags.system_trouble),
                 "ready": bool(flags.ready),
                 "fire": bool(flags.fire),
-                "armed_stay": bool(flags.armed_stay),
+                "armed_stay": bool(flags.armed_stay) and not is_arming,
+                "exit_delay": is_arming,
                 "alpha": alpha,
                 "beep": beep,
                 "armed_night": armed_night,
@@ -266,19 +330,24 @@ class HoneywellClient(EnvisalinkClient):
             for z in list(self._zoneTimers[partitionNumber]):
                 _LOGGER.debug(f"Timer {z} :: {self._zoneTimers[partitionNumber][z]} Closing")
                 timer = str.split(z, "|")
-                zone_num = int(timer[0])
-                zone_updates.append(zone_num)
-                if zone_num in self._alarmPanel.alarm_state["zone"] and timer[1] == "state":
-                    self._alarmPanel.alarm_state["zone"][zone_num]["status"].update(
+                zone_updates.append(int(timer[0]))
+                if timer[1] == "state":
+                    self._alarmPanel.alarm_state["zone"][int(timer[0])]["status"].update(
                         {"open": False, "fault": False}
                     )
                 self._zoneTimers[partitionNumber].pop(z)
 
-        if prior_bypass and not bool(flags.bypass):
-            # Partition has switched from bypassed to not bypassed, so clear bypass flags
-            # TODO Need to know which bypassed zones are in which partition to handle this.
-            # No zone timers for these - either maintain a list or add partition to zone status
-            _LOGGER.debug("Clear bypassed zones")
+        if not bool(flags.bypass):
+            # Clear only bypasses reported by this partition. A different
+            # partition may still have active bypasses. Also reconcile repeated
+            # no-bypass reports rather than relying solely on an LED transition.
+            for zone, partition in list(self._bypassedZonePartitions.items()):
+                if partition == partitionNumber:
+                    zone_info = self._alarmPanel.alarm_state["zone"][zone]
+                    if zone_info["bypassed"]:
+                        zone_info["bypassed"] = False
+                        bypass_updates.append(zone)
+                    del self._bypassedZonePartitions[zone]
 
         if flags.not_used2 and flags.not_used3:
             # Keypad update is giving partition status. Battery report applies to system battery
@@ -303,28 +372,15 @@ class HoneywellClient(EnvisalinkClient):
             for z in self._zoneTimers[partitionNumber]:
                 self._zoneTimers[partitionNumber][z] += 1
 
-            # Validate zone number before accessing zone state (Bug 23).
-            # During programming mode the user/zone field may contain
-            # values (e.g. 0 or >max_zones) that are not real zone
-            # numbers.  Accessing alarm_state["zone"] with such a value
-            # raises a KeyError that is silently caught by process_data(),
-            # suppressing the callback and preventing HA sensor updates.
-            valid_zone = user_zone_field in self._alarmPanel.alarm_state["zone"]
-
             # Add a zone timer (if needed) of the appropriate type and update zone status
-            if not valid_zone:
-                _LOGGER.debug(
-                    "user_zone_field %d is not a valid zone number; "
-                    "skipping zone state update (programming mode?)",
-                    user_zone_field,
-                )
-            elif zone_code in ["battery", "tamper"]:
+            if zone_code in ["battery", "tamper"]:
                 # Battery or tamper report for a wireless zone. These are added to the keypad
                 # update queue separate from state changes, so need their own zone timers.
                 self._zoneTimers[partitionNumber][f"{user_zone_field}|{zone_code}"] = 1
             elif zone_code == "bypass":
-                # Bypassed zones only show once in keypad updates and only clear when the
-                # partition is disarmed. No zone timer needed.
+                # Remember the reporting partition so its no-bypass LED update
+                # can clear these flags without affecting other partitions.
+                self._bypassedZonePartitions[user_zone_field] = partitionNumber
                 self._alarmPanel.alarm_state["zone"][user_zone_field]["bypassed"] = True
                 bypass_updates.append(user_zone_field)
             elif zone_code in ["alarm", "alarmcleared", "notready"]:
@@ -350,13 +406,9 @@ class HoneywellClient(EnvisalinkClient):
                 if self._zoneTimers[partitionNumber][z] > max_timer:
                     _LOGGER.debug(f"Timer {z} :: {self._zoneTimers[partitionNumber][z]} Closing")
                     timer = str.split(z, "|")
-                    zone_num = int(timer[0])
-                    if zone_num not in self._alarmPanel.alarm_state["zone"]:
-                        self._zoneTimers[partitionNumber].pop(z)
-                        continue
-                    zone_updates.append(zone_num)
+                    zone_updates.append(int(timer[0]))
                     if timer[1] == "state":
-                        self._alarmPanel.alarm_state["zone"][zone_num]["status"].update(
+                        self._alarmPanel.alarm_state["zone"][int(timer[0])]["status"].update(
                             {"open": False, "fault": False}
                         )
                     # else:
@@ -411,6 +463,14 @@ class HoneywellClient(EnvisalinkClient):
         _LOGGER.debug(cidEvent["type"] + " value is " + str(zoneOrUser))
 
         return cidEvent
+
+    def handle_zone_timer_dump(self, code, data):
+        # Dumps contain no partition identifiers and the EVL's zone inference is
+        # unreliable during programming. Preserve both status and last-fault times
+        # until all observed programming sessions have ended.
+        if self._programmingPartitions:
+            return {}
+        return super().handle_zone_timer_dump(code, data)
 
     def is_zone_open_from_zonedump(self, zone, ticks) -> bool:
         now = time.time()

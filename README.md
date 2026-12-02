@@ -1,5 +1,7 @@
 # EyezOn Integration for Home Assistant
 
+> **Note about this fork:** The integration code in this repository is identical to the upstream [ufodone/envisalink_new](https://github.com/ufodone/envisalink_new) release (v1.2.3-beta1). The only addition in this fork is the [Envisalink Programming Interface add-on](addon/envisalink_programming_interface/README.md) in the `addon/` folder. The earlier connection-stability fixes were dropped after EyezOn's EVL firmware 1.5.222 resolved the root cause (see [ufodone/envisalink_new#237](https://github.com/ufodone/envisalink_new/issues/237)).
+
 A modernized version of the Home Assistant `envisalink` integration.
 
 My original intent was to submit these changes back HA core to update the aging `envisalink` integration. However, the scope of the changes got large which meant that the effort to them back into HA core would to be very time consuming. I don't expect to be able to commit the time required to get these changes back into HA core so this integration will unfortunately remain only available through HACS for the foreseeable future.
